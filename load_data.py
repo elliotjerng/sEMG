@@ -17,7 +17,7 @@ def load_data(files, feature, window_len = 400, save = False, show_data = False)
     features = get_all_features(files, window_len, feature)
 
     # split train and test based on repetition number
-    train_set, test_set = split_dataset(features)
+    train_set, test_set = split_dataset_revamp(features)
     
     # subsample train set by factor of 10
     subsample_factor = 10
@@ -96,5 +96,44 @@ def split_dataset(features):
 
     train_set = features[train_mask][:, :-1]
     test_set  = features[test_mask][:, :-1]
+
+    return train_set, test_set
+
+def split_dataset_revamp(features):
+    # split train and test based on repetition number
+    train_reps = [1, 3, 4, 5, 9]
+    test_reps  = [2, 6, 7, 8, 10]
+
+    reps = features[:, -1]
+
+    train_mask = np.isin(reps, train_reps)
+    test_mask  = np.isin(reps, test_reps)
+
+    zero_mask = np.isin(reps, [0])
+    zero_set = features[zero_mask]
+
+    nonzero_mask = np.isin(reps, [0], invert=True)
+    nonzero_set = features[nonzero_mask]
+
+    print("counter:", Counter(nonzero_set[:, -2]))
+    avg_rep_count = int(np.round(np.mean(list(Counter(nonzero_set[:, -2]).values()))))
+    print("avg_rep_count:", avg_rep_count)
+    
+    # sample indices from zero_set
+    n_samples = min(avg_rep_count, len(zero_set))
+    sampled_idx = np.random.choice(len(zero_set), size=n_samples, replace=False)
+    sampled_zeros_train = zero_set[:len(sampled_idx)//2]
+    sampled_zeros_test = zero_set[len(sampled_idx)//2:]
+
+    train_set = np.vstack([features[train_mask], sampled_zeros_train])
+    test_set  = np.vstack([features[test_mask], sampled_zeros_test])
+
+    print("counter of train_set:", Counter(train_set[:, -2]))
+
+    train_set = train_set[:, :-1]
+    test_set  = test_set[:, :-1]
+
+    train_set = train_set[np.random.permutation(len(train_set))]
+    test_set  = test_set[np.random.permutation(len(test_set))]
 
     return train_set, test_set

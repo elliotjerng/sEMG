@@ -1,3 +1,4 @@
+print("running")
 import numpy as np
 from pathlib import Path
 from lda import sklearn_LDA, LDA
@@ -20,7 +21,7 @@ if __name__ == "__main__":
 
     for feature in features:
         if not Path(f"test_set_{window_len}_{feature}.npy").exists() and not Path(f"train_set_{window_len}_{feature}.npy").exists():
-            train_set, test_set = load_data(files, window_len = window_len, feature = feature, save = True, show_data = False)
+            train_set, test_set = load_data(files, window_len = window_len, feature = feature, save = True, show_data = True)
         else:
             train_set = np.load(f"train_set_{window_len}_{feature}.npy")
             test_set = np.load(f'test_set_{window_len}_{feature}.npy')
@@ -41,17 +42,17 @@ if __name__ == "__main__":
 
         # print("acc_dict:", acc_dict)
 
-        # # k nearest neighbors
-        # acc_dict["k-NN (sklearn)"] = sklearn_KNN(train_set, test_set, show=False, save=True)
-        # acc_dict["k-NN"] = KNN(train_set, test_set, show=False, save=True)
-
-        # print("acc_dict:", acc_dict)
-
-        # MLP
-        acc_dict["MLP (copy)"] = run_MLP(train_set, test_set, model_config="paper_config", show=False, save=True)
-        acc_dict["MLP (mod)"] = run_MLP(train_set, test_set, model_config="my_config", show=False, save=True)
+        # k nearest neighbors
+        acc_dict["k-NN (sklearn)"] = sklearn_KNN(train_set, test_set, show=False, save=True)
+        acc_dict["k-NN"] = KNN(train_set, test_set, show=False, save=True)
 
         print("acc_dict:", acc_dict)
+
+        # MLP
+        # acc_dict["MLP (copy)"] = run_MLP(train_set, test_set, model_config="paper_config", show=False, save=True)
+        # acc_dict["MLP (mod)"] = run_MLP(train_set, test_set, model_config="my_config", show=False, save=True)
+
+        # print("acc_dict:", acc_dict)
 
         # with open(f'acc_dict_{window_len}_{feature}.pickle', 'wb') as f:
         #     pickle.dump(acc_dict, f)
