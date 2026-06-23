@@ -2,18 +2,18 @@ import numpy as np
 from scipy.fft import fft
 from scipy.fft import dct
 
-def get_features(recording, window_len, maxi, mini, feature):
-    windows = create_windows(recording, window_len)
+def get_features(recording, window_len, maxi, mini, feature, stride=1):
+    windows = create_windows(recording, window_len, stride)
     features = np.array([compute_features(window, maxi, mini, feature) for window in windows])
 
     return features
 
-def create_windows(recording, window_len):
+def create_windows(recording, window_len, stride=1):
     """
     take in a recording, and turn it into sliding window samples, with an increment of 10 ms (window per sample)
     """
     window_size = int(window_len / 10)
-    return np.lib.stride_tricks.sliding_window_view(recording, window_size)
+    return np.lib.stride_tricks.sliding_window_view(recording, window_size)[::stride]
 
 def compute_features(window, maxi, mini, feature):
     """

@@ -45,19 +45,19 @@ def weight_changes(initial_params, trained_params):
     plt.tight_layout()
     plt.show()
 
-def run_MLP(train_set, test_set, model_config, show = True, save = False):
+def run_MLP(train_set, test_set, model_config, show=True, save=False, return_predictions=False):
     X, y, X_test, y_test = split(train_set, test_set)
 
     model_config = {"paper_config": paper_config, "my_config": my_config}[model_config]
     
     # model params
     in_features = X.shape[1]
-    out_features = y.shape[0]
-    
-    # save for accuracy calculation later
-    numpy_y_test = y_test
+    out_features = len(np.unique(y))  # 52 movement classes (labels 1-52, no class 0)
 
-    # reformat labels
+    numpy_y_test = y_test
+    min_label = int(y.min())  # 0 when rest included, 1 when movement-only
+    y = y - min_label
+    y_test = y_test - min_label
 
     # reformat data
     X = torch.tensor(X, dtype=torch.float32)
@@ -110,10 +110,11 @@ def run_MLP(train_set, test_set, model_config, show = True, save = False):
             pred = pred.squeeze().tolist()
             predictions.extend(pred)
 
-    predictions = np.array(predictions)
-    avg_test_accuracy = plot_accuracy(f"MLP_{model_config}.png", predictions, numpy_y_test, show, save)
-
-    return avg_test_accuracy
+    predictions = np.array(predictions) + min_label
+    acc = plot_accuracy(f"MLP_{model_config}.png", predictions, numpy_y_test, show, save)
+    if return_predictions:
+        return acc, predictions
+    return acc
 
 
 class paper_config(nn.Module):

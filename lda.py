@@ -111,7 +111,7 @@ def LDA(train_set, test_set, show = True, save = False, subset = None):
 
     return avg_test_accuracy
 
-def sklearn_LDA(train_set, test_set, show = True, save = False):
+def sklearn_LDA(train_set, test_set, show=True, save=False, return_predictions=False):
     """
     sanity check of dataset using sklearn's LDA module
     """
@@ -147,6 +147,7 @@ def sklearn_LDA(train_set, test_set, show = True, save = False):
         plt.show()
     plt.close()
 
-    avg_test_accuracy = plot_accuracy("sklearn LDA.png", predictions, y_test, show, save)
-
-    return avg_test_accuracy
+    acc = plot_accuracy("sklearn LDA.png", predictions, y_test, show, save)
+    if return_predictions:
+        return acc, predictions
+    return acc

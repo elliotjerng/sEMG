@@ -2,7 +2,7 @@ import pickle
 import numpy as np
 import matplotlib.pyplot as plt
 
-features = ["MAV", "HIST", "WL", "VAR", "CC", "all"]
+features = ["all"]
 window_len = 400
 
 all_results = {}
@@ -11,19 +11,14 @@ for feature in features:
     with open(f'acc_dict_{window_len}_{feature}.pickle', 'rb') as f:
         all_results[feature] = pickle.load(f)
 
-all_results["VAR"]["MLP (mod)"] = 0.6766605868907718
-
 
 classifier_order = [
-    "SVM (sklearn lin.)",
-    "SVM (lin.)",
-    "MLP (copy)",
-    "MLP (mod)",
     "k-NN (sklearn)",
     "k-NN",
-    "SVM (sklearn RBF)",
-    "LDA (sklearn)",
-    "LDA"
+    "MLP (paper)",
+    "MLP (mod)",
+    "CNN (basic)",
+    "Hierarchical MLP",
 ]
 
 classifiers = classifier_order
@@ -68,7 +63,7 @@ for j, feature in enumerate(features):
     )
 
 ax.set_ylabel("Accuracy")
-ax.set_ylim(0.4, 1.0)
+ax.set_ylim(0.0, 1.0)
 
 from matplotlib.ticker import PercentFormatter
 ax.yaxis.set_major_formatter(PercentFormatter(1.0))

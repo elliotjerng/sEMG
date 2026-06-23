@@ -4,8 +4,7 @@ from compute_features import get_features
 from collections import Counter
 from helper_fn import split
 from scipy.special import softmax
-
-def load_data(files, feature, window_len = 400, save = False, show_data = False):
+def load_data(files, feature, window_len=400, save=False, show_data=False, stride=1, subsample_factor=10, include_rest=False, rest_mode="original"):
     """
     each file contains data for an excercise type
 
@@ -14,14 +13,15 @@ def load_data(files, feature, window_len = 400, save = False, show_data = False)
 
     data["emg"] is a numpy array of shape (101014, 10), where the 10 columns correspond to different recording areas, and each column contains emg signal values.
     """
-    features = get_all_features(files, window_len, feature)
+    features = get_all_features(files, window_len, feature, stride)
 
-    # split train and test based on repetition number
-    train_set, test_set = split_dataset_revamp(features)
-    
-    # subsample train set by factor of 10
-    subsample_factor = 10
-    idx = np.random.choice(train_set.shape[0], train_set.shape[0] // subsample_factor, replace=False)
+    if include_rest:
+        train_set, test_set = split_with_rest(features, mode=rest_mode)
+    else:
+        train_set, test_set = split_dataset_movement_only(features)
+
+    n_samples = max(1, len(train_set) // subsample_factor)
+    idx = np.random.choice(len(train_set), size=n_samples, replace=False)
     train_set = train_set[idx]
     
     if show_data:
@@ -35,12 +35,13 @@ def load_data(files, feature, window_len = 400, save = False, show_data = False)
 
 
     if save:
-        np.save(f'train_set_{window_len}_{feature}.npy', train_set)
-        np.save(f'test_set_{window_len}_{feature}.npy', test_set)
+        rest_tag = f"_rest{rest_mode}" if include_rest else ""
+        np.save(f'train_set_{window_len}_{feature}_s{stride}_sf{subsample_factor}{rest_tag}.npy', train_set)
+        np.save(f'test_set_{window_len}_{feature}_s{stride}_sf{subsample_factor}{rest_tag}.npy', test_set)
     
     return train_set, test_set
 
-def get_all_features(files, window_len, feature):
+def get_all_features(files, window_len, feature, stride=1):
     maxi, mini = global_max_min(files)
 
     all_features = []
@@ -49,10 +50,14 @@ def get_all_features(files, window_len, feature):
     for file_name in files:
         data = sio.loadmat(file_name)
 
-        features = [get_features(recording, window_len, maxi, mini, feature) for recording in data["emg"].T]
+        features = [get_features(recording, window_len, maxi, mini, feature, stride) for recording in data["emg"].T]
         features = np.concatenate(features, axis=1)
 
-        raw_movement_label = np.array([data["restimulus"][int(i - 1 + window_len / 10)] for i in range(features.shape[0])]).squeeze()
+        # Use actual window start positions (stride-aware) to get correct labels
+        window_size = int(window_len / 10)
+        n_windows_full = data["emg"].shape[0] - window_size + 1
+        positions = range(0, n_windows_full, stride)
+        raw_movement_label = np.array([data["restimulus"][int(pos - 1 + window_len / 10)] for pos in positions]).squeeze()
 
         movement_label = raw_movement_label.copy()
         nonzero = movement_label != 0
@@ -61,7 +66,7 @@ def get_all_features(files, window_len, feature):
         if np.any(nonzero):
             label_offset += int(raw_movement_label[nonzero].max())
 
-        repetition_label = np.array([data["rerepetition"][int(i - 1 + window_len / 10)] for i in range(features.shape[0])]).squeeze()
+        repetition_label = np.array([data["rerepetition"][int(pos - 1 + window_len / 10)] for pos in positions]).squeeze()
 
         file_features = np.concatenate((features, movement_label.reshape(-1, 1), repetition_label.reshape(-1, 1)), axis=1)
         all_features.append(file_features)
@@ -97,7 +102,69 @@ def split_dataset(features):
     train_set = features[train_mask][:, :-1]
     test_set  = features[test_mask][:, :-1]
 
+    train_set = train_set[np.random.permutation(len(train_set))]
+    test_set  = test_set[np.random.permutation(len(test_set))]
+
     return train_set, test_set
+
+def split_dataset_movement_only(features):
+    # split train and test based on repetition number
+    train_reps = [1, 3, 4, 5, 9]
+    test_reps  = [2, 6, 7, 8, 10]
+
+    reps = features[:, -1]
+
+    train_mask = np.isin(reps, train_reps)
+    test_mask  = np.isin(reps, test_reps)
+
+    train_set = features[train_mask][:, :-1]
+    test_set  = features[test_mask][:, :-1]
+
+    train_set = train_set[np.random.permutation(len(train_set))]
+    test_set  = test_set[np.random.permutation(len(test_set))]
+
+    return train_set, test_set
+
+def split_with_rest(features, mode="original"):
+    train_reps = [1, 3, 4, 5, 9]
+    test_reps  = [2, 6, 7, 8, 10]
+
+    reps = features[:, -1].copy()
+
+    # Backward-fill: assign each rest window the rep of the next non-rest window
+    for i in range(len(reps) - 2, -1, -1):
+        if reps[i] == 0:
+            reps[i] = reps[i + 1]
+
+    # Separate movement windows (original rep != 0) and rest windows (original rep == 0)
+    orig_reps = features[:, -1]
+    rest_mask  = (orig_reps == 0)
+
+    rest_train = features[rest_mask & np.isin(reps, train_reps)]
+    rest_test  = features[rest_mask & np.isin(reps, test_reps)]
+
+    train_move = features[np.isin(orig_reps, train_reps)]
+    test_move  = features[np.isin(orig_reps, test_reps)]
+
+    if mode == "balanced":
+        # Sample as many rest windows as the average number of samples per movement class
+        all_move = np.vstack([train_move, test_move])
+        avg = int(np.mean(list(Counter(all_move[:, -2]).values())))
+        n_train = min(avg, len(rest_train))
+        n_test  = min(avg, len(rest_test))
+        rest_train = rest_train[np.random.choice(len(rest_train), n_train, replace=False)]
+        rest_test  = rest_test[np.random.choice(len(rest_test),  n_test,  replace=False)]
+        print(f"Rest (balanced) — train: {n_train}, test: {n_test}  (avg per movement class: {avg})")
+    else:
+        print(f"Rest (original) — train: {len(rest_train)}, test: {len(rest_test)}")
+
+    train_set = np.vstack([train_move, rest_train])[:, :-1]
+    test_set  = np.vstack([test_move,  rest_test])[:, :-1]
+
+    train_set = train_set[np.random.permutation(len(train_set))]
+    test_set  = test_set[np.random.permutation(len(test_set))]
+    return train_set, test_set
+
 
 def split_dataset_revamp(features):
     # split train and test based on repetition number
@@ -115,9 +182,7 @@ def split_dataset_revamp(features):
     nonzero_mask = np.isin(reps, [0], invert=True)
     nonzero_set = features[nonzero_mask]
 
-    print("counter:", Counter(nonzero_set[:, -2]))
     avg_rep_count = int(np.round(np.mean(list(Counter(nonzero_set[:, -2]).values()))))
-    print("avg_rep_count:", avg_rep_count)
     
     # sample indices from zero_set
     n_samples = min(avg_rep_count, len(zero_set))
@@ -127,8 +192,6 @@ def split_dataset_revamp(features):
 
     train_set = np.vstack([features[train_mask], sampled_zeros_train])
     test_set  = np.vstack([features[test_mask], sampled_zeros_test])
-
-    print("counter of train_set:", Counter(train_set[:, -2]))
 
     train_set = train_set[:, :-1]
     test_set  = test_set[:, :-1]
