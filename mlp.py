@@ -1,19 +1,21 @@
 from helper_fn import split, plot_accuracy
 from torch.utils.data import DataLoader, TensorDataset
+from tqdm import tqdm
 import torch.nn as nn
 import torch.optim as optim
 import torch
 import numpy as np
 import matplotlib.pyplot as plt
 import math
-    
+
+
 
 
 
 def weight_changes(initial_params, trained_params):
     """
     initial weights vs trained weights plot for all layers
-    
+
     """
     #@title What fraction of parameters flip sign?
     for key in initial_params:
@@ -26,30 +28,13 @@ def weight_changes(initial_params, trained_params):
         n_changed = (initial_params[key] != trained_params[key]).count_nonzero().item()
         print(key + ' changed: % .2f%% (%d/%d)' %(100*n_changed/n_weights, n_changed, n_weights))
 
-    # Plot initial vs trained values
-
-    fig, axs = plt.subplots(3,int(math.ceil(len(trained_params)/3)),figsize=(20, 7))
-    plt.subplots_adjust(hspace=0.5)
-
-    ax = 0
-    for i, ax in enumerate(axs.flatten()):
-        if i >= len(trained_params):
-            ax.axis('off')
-            continue
-        key = list(initial_params)[i]
-        ax.scatter(initial_params[key].numpy(),trained_params[key].numpy(),s=10,alpha=0.5)
-        ax.axhline(y=0, linewidth=2, color = 'r', ls='--')
-        ax.axvline(x=0, linewidth=2, color = 'r', ls='--')
-        ax.set_title(key)
-
-    plt.tight_layout()
-    plt.show()
+    # (plot suppressed)
 
 def run_MLP(train_set, test_set, model_config, show=True, save=False, return_predictions=False):
     X, y, X_test, y_test = split(train_set, test_set)
 
     model_config = {"paper_config": paper_config, "my_config": my_config}[model_config]
-    
+
     # model params
     in_features = X.shape[1]
     out_features = len(np.unique(y))  # 52 movement classes (labels 1-52, no class 0)
@@ -80,17 +65,18 @@ def run_MLP(train_set, test_set, model_config, show=True, save=False, return_pre
     initial_params = model.record_params()
 
     # train
-    for _ in range(epochs):
+    pbar = tqdm(range(epochs), desc="Training MLP", ncols=80, leave=True)
+    for _ in pbar:
         model.train()
         for data, target in train_loader:
             optimizer.zero_grad()
             output = model(data)
             loss = loss_function(output, target)
             losses.append(loss.item())
-
             loss.backward()
             optimizer.step()
-    
+        pbar.set_postfix(loss=f"{losses[-1]:.4f}")
+
     # plt.plot(losses)
     # plt.title("Loss")
     # plt.show()
@@ -104,7 +90,7 @@ def run_MLP(train_set, test_set, model_config, show=True, save=False, return_pre
     predictions = []
     model.eval()
     with torch.no_grad():
-        for data, target in test_loader:
+        for data, target in tqdm(test_loader, desc="Testing MLP", ncols=80, leave=False):
             output = model(data)
             pred = output.argmax(dim=1, keepdim=True)
             pred = pred.squeeze().tolist()
@@ -128,7 +114,7 @@ class paper_config(nn.Module):
 
         self.init_weights = self.record_params(calc_sign=False)
 
-        
+
 
     def forward(self, x):
         x = self.w1(x)
@@ -137,7 +123,7 @@ class paper_config(nn.Module):
         x = self.out(x)
 
         return x
-    
+
     def record_params(self, calc_sign: bool = True, print_sign: bool = False):
         """Save the network weights/biases for all nn.Linear layers."""
         recorded_params = {}
@@ -179,7 +165,7 @@ class my_config(nn.Module):
         x = self.out(x)
 
         return x
-    
+
     def record_params(self, calc_sign: bool = True, print_sign: bool = False):
         """Save the network weights/biases for all nn.Linear layers."""
         recorded_params = {}
@@ -199,3 +185,159 @@ class my_config(nn.Module):
 
         return recorded_params
 
+
+# ── v2 / v3 additions ─────────────────────────────────────────────────────────
+
+class deep_mlp(nn.Module):
+    def __init__(self, in_features, out_features):
+        super().__init__()
+        self.net = nn.Sequential(
+            nn.Linear(in_features, 1024),
+            nn.BatchNorm1d(1024),
+            nn.ReLU(),
+            nn.Dropout(0.3),
+            nn.Linear(1024, 1024),
+            nn.BatchNorm1d(1024),
+            nn.ReLU(),
+            nn.Dropout(0.3),
+            nn.Linear(1024, 512),
+            nn.BatchNorm1d(512),
+            nn.ReLU(),
+            nn.Dropout(0.2),
+            nn.Linear(512, out_features),
+        )
+
+    def forward(self, x):
+        return self.net(x)
+
+
+def run_MLP_v2(train_set, test_set, epochs=100, show=False, save=False, return_predictions=False):
+    """Deep MLP: 4 layers, BN+Dropout, cosine LR, label smoothing."""
+    X, y, X_test, y_test = split(train_set, test_set)
+
+    in_features  = X.shape[1]
+    out_features = len(np.unique(y))
+    numpy_y_test = y_test
+    min_label    = int(y.min())
+    y      = y      - min_label
+    y_test = y_test - min_label
+
+    X      = torch.tensor(X,      dtype=torch.float32)
+    y      = torch.tensor(y,      dtype=torch.long)
+    X_test = torch.tensor(X_test, dtype=torch.float32)
+    y_test = torch.tensor(y_test, dtype=torch.long)
+    train_loader = DataLoader(TensorDataset(X, y),           batch_size=64, shuffle=True)
+    test_loader  = DataLoader(TensorDataset(X_test, y_test), batch_size=64, shuffle=False)
+
+    model     = deep_mlp(in_features, out_features)
+    optimizer = optim.Adam(model.parameters(), lr=0.001, weight_decay=1e-4)
+    scheduler = optim.lr_scheduler.CosineAnnealingLR(optimizer, T_max=epochs)
+    loss_fn   = nn.CrossEntropyLoss(label_smoothing=0.1)
+
+    last_loss = [0.0]
+    pbar = tqdm(range(epochs), desc="Training MLP_v2", ncols=80, leave=True)
+    for _ in pbar:
+        model.train()
+        for data, target in train_loader:
+            optimizer.zero_grad()
+            loss = loss_fn(model(data), target)
+            loss.backward()
+            optimizer.step()
+            last_loss[0] = loss.item()
+        scheduler.step()
+        pbar.set_postfix(loss=f"{last_loss[0]:.4f}")
+
+    predictions = []
+    model.eval()
+    with torch.no_grad():
+        for data, _ in tqdm(test_loader, desc="Testing MLP_v2", ncols=80, leave=False):
+            pred = model(data).argmax(dim=1).tolist()
+            predictions.extend(pred if isinstance(pred, list) else [pred])
+
+    predictions = np.array(predictions) + min_label
+    acc = plot_accuracy("MLP_v2", predictions, numpy_y_test, show, save)
+    if return_predictions:
+        return acc, predictions
+    return acc
+
+
+class _ResMLPBlock(nn.Module):
+    def __init__(self, dim, dropout=0.1):
+        super().__init__()
+        self.net = nn.Sequential(
+            nn.Linear(dim, dim * 2),
+            nn.BatchNorm1d(dim * 2),
+            nn.ReLU(),
+            nn.Dropout(dropout),
+            nn.Linear(dim * 2, dim),
+            nn.BatchNorm1d(dim),
+            nn.Dropout(dropout),
+        )
+
+    def forward(self, x):
+        return x + self.net(x)
+
+
+class res_mlp(nn.Module):
+    def __init__(self, in_features, out_features, dim=512, n_blocks=4, dropout=0.1):
+        super().__init__()
+        self.embed = nn.Sequential(
+            nn.Linear(in_features, dim),
+            nn.BatchNorm1d(dim),
+            nn.ReLU(),
+        )
+        self.blocks = nn.Sequential(*[_ResMLPBlock(dim, dropout) for _ in range(n_blocks)])
+        self.head = nn.Linear(dim, out_features)
+
+    def forward(self, x):
+        return self.head(self.blocks(self.embed(x)))
+
+
+def run_MLP_v3(train_set, test_set, epochs=100, show=False, save=False, return_predictions=False):
+    """Residual MLP: skip connections, lighter dropout (0.1), wider expansion in each block."""
+    X, y, X_test, y_test = split(train_set, test_set)
+
+    in_features  = X.shape[1]
+    out_features = len(np.unique(y))
+    numpy_y_test = y_test
+    min_label    = int(y.min())
+    y      = y      - min_label
+    y_test = y_test - min_label
+
+    X      = torch.tensor(X,      dtype=torch.float32)
+    y      = torch.tensor(y,      dtype=torch.long)
+    X_test = torch.tensor(X_test, dtype=torch.float32)
+    y_test = torch.tensor(y_test, dtype=torch.long)
+    train_loader = DataLoader(TensorDataset(X, y),           batch_size=128, shuffle=True)
+    test_loader  = DataLoader(TensorDataset(X_test, y_test), batch_size=128, shuffle=False)
+
+    model     = res_mlp(in_features, out_features)
+    optimizer = optim.Adam(model.parameters(), lr=0.001, weight_decay=1e-4)
+    scheduler = optim.lr_scheduler.CosineAnnealingLR(optimizer, T_max=epochs)
+    loss_fn   = nn.CrossEntropyLoss(label_smoothing=0.05)
+
+    last_loss = [0.0]
+    pbar = tqdm(range(epochs), desc="Training MLP_v3", ncols=80, leave=True)
+    for _ in pbar:
+        model.train()
+        for data, target in train_loader:
+            optimizer.zero_grad()
+            loss = loss_fn(model(data), target)
+            loss.backward()
+            optimizer.step()
+            last_loss[0] = loss.item()
+        scheduler.step()
+        pbar.set_postfix(loss=f"{last_loss[0]:.4f}")
+
+    predictions = []
+    model.eval()
+    with torch.no_grad():
+        for data, _ in tqdm(test_loader, desc="Testing MLP_v3", ncols=80, leave=False):
+            pred = model(data).argmax(dim=1).tolist()
+            predictions.extend(pred if isinstance(pred, list) else [pred])
+
+    predictions = np.array(predictions) + min_label
+    acc = plot_accuracy("MLP_v3", predictions, numpy_y_test, show, save)
+    if return_predictions:
+        return acc, predictions
+    return acc

@@ -1,3 +1,4 @@
+import time
 import numpy as np
 import matplotlib.pyplot as plt
 import scipy.io as sio
@@ -37,4 +38,33 @@ def plot_accuracy(method, predictions, y_test, show, save):
     plt.close()
 
     return avg_test_accuracy
-    
+
+
+def fit_sklearn(name, model, X, y):
+    """Fit a sklearn model with elapsed-time progress prints (no training loop to bar)."""
+    print(f"Fitting {name}...", end=" ", flush=True)
+    t0 = time.time()
+    model.fit(X, y)
+    print(f"done in {time.time() - t0:.1f}s")
+    return model
+
+
+def smooth_predictions(preds, clip_ids, window_size=21):
+    """
+    Apply sliding majority-vote smoothing within each clip independently.
+    preds, clip_ids: 1-D arrays of the same length.
+    Returns smoothed predictions array.
+    """
+    smoothed = preds.copy()
+    half = window_size // 2
+    for clip_id in np.unique(clip_ids):
+        mask = clip_ids == clip_id
+        clip_preds = preds[mask]
+        n = len(clip_preds)
+        smoothed_clip = np.empty(n, dtype=preds.dtype)
+        for i in range(n):
+            window = clip_preds[max(0, i - half):min(n, i + half + 1)]
+            values, counts = np.unique(window, return_counts=True)
+            smoothed_clip[i] = values[np.argmax(counts)]
+        smoothed[mask] = smoothed_clip
+    return smoothed

@@ -1,6 +1,7 @@
 import numpy as np
-from helper_fn import split, plot_accuracy
+from helper_fn import split, plot_accuracy, fit_sklearn
 from sklearn.neighbors import KNeighborsClassifier
+from sklearn.decomposition import PCA
 from collections import Counter
 
 def sklearn_KNN(train_set, test_set, show=True, save=False, return_predictions=False):
@@ -31,3 +32,17 @@ def KNN(train_set, test_set, show = True, save = False):
 
     avg_test_accuracy = plot_accuracy("KNN from scratch.png", predictions, y_test, show, save)
     return avg_test_accuracy
+
+
+def sklearn_KNN_v2(train_set, test_set, k=7, show=False, save=False, return_predictions=False):
+    """PCA(50) whitened → kNN. Reduces curse of dimensionality on 180-dim features."""
+    X, y, X_test, y_test = split(train_set, test_set)
+    pca = PCA(n_components=50, whiten=True)
+    X_pca = pca.fit_transform(X)
+    X_test_pca = pca.transform(X_test)
+    neigh = fit_sklearn(f"KNN_v2 (k={k})", KNeighborsClassifier(n_neighbors=k), X_pca, y)
+    predictions = neigh.predict(X_test_pca)
+    acc = plot_accuracy(f"KNN_v2_k{k}", predictions, y_test, show, save)
+    if return_predictions:
+        return acc, predictions
+    return acc

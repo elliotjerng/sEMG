@@ -2,13 +2,14 @@ print("running")
 import numpy as np
 from pathlib import Path
 from lda import sklearn_LDA, LDA
-from svm import sklearn_SVM, linear_SVM, rbf_SVM
+from svm import sklearn_SVM, linear_SVM, rbf_SVM, sklearn_LinearSVC
 from knn import sklearn_KNN, KNN
 from mlp import run_MLP
 from cnn import run_CNN
 from hierarchical import run_hierarchical, EXERCISE_RANGES
 from functools import partial
-from load_data import load_data
+from load_data import load_data, sample_temporal_clips
+from helper_fn import smooth_predictions
 from sklearn.neural_network import MLPClassifier
 from sklearn.svm import SVC
 from sklearn.neighbors import KNeighborsClassifier
@@ -43,28 +44,47 @@ if __name__ == "__main__":
     include_rest = True
     rest_mode    = "balanced"
 
+    clips_per_rep   = 4
+    clip_length     = 200
+    smooth_window   = 21 if stride == 1 else 3
+
     for feature in features:
         acc_dict = dict()
 
-        rest_tag    = f"_rest{rest_mode}"
-        cache_train = f"train_set_{window_len}_{feature}_s{stride}_sf{subsample_factor}{rest_tag}.npy"
-        cache_test  = f"test_set_{window_len}_{feature}_s{stride}_sf{subsample_factor}{rest_tag}.npy"
+        rest_tag       = f"_rest{rest_mode}" if include_rest else ""
+        cache_train    = f"train_set_{window_len}_{feature}_s{stride}_sf{subsample_factor}{rest_tag}.npy"
+        cache_test_raw = f"test_set_raw_{window_len}_{feature}_s{stride}_sf{subsample_factor}{rest_tag}.npy"
 
-        if not Path(cache_train).exists() or not Path(cache_test).exists():
-            train_set, test_set = load_data(
+        if not Path(cache_train).exists() or not Path(cache_test_raw).exists():
+            train_set, raw_test_set = load_data(
                 files, window_len=window_len, feature=feature, save=True, show_data=False,
                 stride=stride, subsample_factor=subsample_factor,
                 include_rest=include_rest, rest_mode=rest_mode
             )
         else:
-            train_set = np.load(cache_train)
-            test_set  = np.load(cache_test)
+            train_set    = np.load(cache_train)
+            raw_test_set = np.load(cache_test_raw)
 
-        test_set = test_set[:1000]
+        test_set  = sample_temporal_clips(raw_test_set, clips_per_rep=clips_per_rep, clip_length=clip_length)
+        clip_ids  = test_set[:, -1].astype(int)
+        test_set  = test_set[:, :-1]  # drop clip_id; last col is now movement_label
+        y_test    = test_set[:, -1]
         print(f"train: {train_set.shape}, test: {test_set.shape}, classes: {len(np.unique(train_set[:, -1]))}")
 
-        acc_dict["CNN (2D)"]    = run_CNN(train_set, test_set, model_config="2d",       show=False, save=True)
-        acc_dict["Hier. (MLP)"] = run_hierarchical(train_set, test_set, show=False, save=True)
+        def run_and_smooth(name, fn, *args, **kwargs):
+            raw_acc, preds = fn(*args, **kwargs, show=False, save=False, return_predictions=True)
+            smoothed_acc = np.mean(smooth_predictions(preds, clip_ids, window_size=smooth_window) == y_test)
+            acc_dict[name]              = raw_acc
+            acc_dict[name + " smoothed"] = smoothed_acc
+            print(f"{name}: raw={raw_acc:.4f}, smoothed={smoothed_acc:.4f}")
+
+        run_and_smooth("LDA",        sklearn_LDA,       train_set, test_set)
+        run_and_smooth("LinearSVC",  sklearn_LinearSVC, train_set, test_set)
+        run_and_smooth("MLP",        run_MLP,           train_set, test_set, model_config="my_config")
+        run_and_smooth("CNN (1D)",   run_CNN,           train_set, test_set, model_config="electrode")
+        run_and_smooth("CNN (2D)",   run_CNN,           train_set, test_set, model_config="2d")
+        run_and_smooth("Hier.(MLP)", run_hierarchical,  train_set, test_set)
+        run_and_smooth("kNN",        sklearn_KNN,       train_set, test_set)
 
         print("\nacc_dict:", acc_dict)
 

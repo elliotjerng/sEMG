@@ -16,9 +16,10 @@ def load_data(files, feature, window_len=400, save=False, show_data=False, strid
     features = get_all_features(files, window_len, feature, stride)
 
     if include_rest:
-        train_set, test_set = split_with_rest(features, mode=rest_mode)
+        train_set, test_set, raw_train_set = split_with_rest(features, mode=rest_mode)
     else:
         train_set, test_set = split_dataset_movement_only(features)
+        raw_train_set = None
 
     n_samples = max(1, len(train_set) // subsample_factor)
     idx = np.random.choice(len(train_set), size=n_samples, replace=False)
@@ -37,9 +38,35 @@ def load_data(files, feature, window_len=400, save=False, show_data=False, strid
     if save:
         rest_tag = f"_rest{rest_mode}" if include_rest else ""
         np.save(f'train_set_{window_len}_{feature}_s{stride}_sf{subsample_factor}{rest_tag}.npy', train_set)
-        np.save(f'test_set_{window_len}_{feature}_s{stride}_sf{subsample_factor}{rest_tag}.npy', test_set)
-    
+        np.save(f'test_set_raw_{window_len}_{feature}_s{stride}_sf{subsample_factor}{rest_tag}.npy', test_set)
+        if raw_train_set is not None:
+            np.save(f'train_set_raw_{window_len}_{feature}_s{stride}_sf{subsample_factor}{rest_tag}.npy', raw_train_set)
+
     return train_set, test_set
+
+
+def sample_temporal_clips(raw_test_set, clips_per_rep=4, clip_length=200):
+    """
+    Sample evenly spaced contiguous clips from each test repetition.
+    raw_test_set: [...features, movement_label, rep_label]
+    Returns: [...features, movement_label, clip_id]  (rep_label replaced by clip_id)
+    """
+    rep_col = raw_test_set[:, -1].astype(int)
+    unique_reps = sorted(np.unique(rep_col))
+
+    clips = []
+    for rep_idx, rep in enumerate(unique_reps):
+        rep_windows = raw_test_set[rep_col == rep]
+        n = len(rep_windows)
+        if n < clip_length:
+            continue
+        start_positions = np.linspace(0, n - clip_length, clips_per_rep, dtype=int)
+        for i, start in enumerate(start_positions):
+            clip = rep_windows[start:start + clip_length].copy()
+            clip[:, -1] = rep_idx * clips_per_rep + i  # assign clip_id
+            clips.append(clip)
+
+    return np.vstack(clips)
 
 def get_all_features(files, window_len, feature, stride=1):
     maxi, mini = global_max_min(files)
@@ -117,13 +144,11 @@ def split_dataset_movement_only(features):
     train_mask = np.isin(reps, train_reps)
     test_mask  = np.isin(reps, test_reps)
 
-    train_set = features[train_mask][:, :-1]
-    test_set  = features[test_mask][:, :-1]
+    train_set    = features[train_mask][:, :-1]
+    train_set    = train_set[np.random.permutation(len(train_set))]
+    raw_test_set = features[test_mask]  # unshuffled, rep label kept as last column
 
-    train_set = train_set[np.random.permutation(len(train_set))]
-    test_set  = test_set[np.random.permutation(len(test_set))]
-
-    return train_set, test_set
+    return train_set, raw_test_set
 
 def split_with_rest(features, mode="original"):
     train_reps = [1, 3, 4, 5, 9]
@@ -151,19 +176,26 @@ def split_with_rest(features, mode="original"):
         all_move = np.vstack([train_move, test_move])
         avg = int(np.mean(list(Counter(all_move[:, -2]).values())))
         n_train = min(avg, len(rest_train))
-        n_test  = min(avg, len(rest_test))
         rest_train = rest_train[np.random.choice(len(rest_train), n_train, replace=False)]
-        rest_test  = rest_test[np.random.choice(len(rest_test),  n_test,  replace=False)]
-        print(f"Rest (balanced) — train: {n_train}, test: {n_test}  (avg per movement class: {avg})")
+        print(f"Rest (balanced) — train: {n_train}  (avg per movement class: {avg})")
     else:
-        print(f"Rest (original) — train: {len(rest_train)}, test: {len(rest_test)}")
+        print(f"Rest (original) — train: {len(rest_train)}")
 
     train_set = np.vstack([train_move, rest_train])[:, :-1]
-    test_set  = np.vstack([test_move,  rest_test])[:, :-1]
-
     train_set = train_set[np.random.permutation(len(train_set))]
-    test_set  = test_set[np.random.permutation(len(test_set))]
-    return train_set, test_set
+
+    # Raw temporal train set: all train windows in original temporal order with backward-filled reps
+    train_temporal_mask = np.isin(reps, train_reps)
+    raw_train_set = features[train_temporal_mask].copy()
+    raw_train_set[:, -1] = reps[train_temporal_mask]
+
+    # Raw temporal test set: all test windows (movement + rest) in original temporal order
+    # with backward-filled rep labels so rest windows are assigned to their rep
+    test_temporal_mask = np.isin(reps, test_reps)
+    raw_test_set = features[test_temporal_mask].copy()
+    raw_test_set[:, -1] = reps[test_temporal_mask]  # backward-filled rep labels
+
+    return train_set, raw_test_set, raw_train_set
 
 
 def split_dataset_revamp(features):

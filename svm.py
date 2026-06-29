@@ -1,5 +1,8 @@
 from sklearn import svm
-from helper_fn import split, plot_accuracy
+from sklearn.svm import LinearSVC as _LinearSVC
+from sklearn.preprocessing import StandardScaler
+from sklearn.kernel_approximation import Nystroem
+from helper_fn import split, plot_accuracy, fit_sklearn
 import numpy as np
 from collections import Counter
 
@@ -160,3 +163,93 @@ def rbf_SVM(train_set, test_set, show = True, save = False):
     avg_test_accuracy = plot_accuracy("rbf SVM from scratch.png", predictions, y_test, show, save)
 
     return avg_test_accuracy
+
+
+def sklearn_LinearSVC(train_set, test_set, show=False, save=False, return_predictions=False):
+    X, y, X_test, y_test = split(train_set, test_set)
+    clf = fit_sklearn("LinearSVC", _LinearSVC(C=1.0, max_iter=2000), X, y)
+    predictions = clf.predict(X_test)
+    acc = plot_accuracy("LinearSVC", predictions, y_test, show, save)
+    if return_predictions:
+        return acc, predictions
+    return acc
+
+
+def sklearn_SVM_v2(train_set, test_set, show=False, save=False, return_predictions=False):
+    """Nystroem RBF kernel approximation + LinearSVC — scalable nonlinear SVM."""
+    X, y, X_test, y_test = split(train_set, test_set)
+    scaler = StandardScaler()
+    X = scaler.fit_transform(X)
+    X_test = scaler.transform(X_test)
+    print("Fitting SVM_v2 Nystroem...", end=" ", flush=True)
+    nystroem = Nystroem(kernel='rbf', gamma=0.01, n_components=500, random_state=42)
+    X_approx = nystroem.fit_transform(X)
+    X_test_approx = nystroem.transform(X_test)
+    print("done")
+    clf = fit_sklearn("SVM_v2 LinearSVC", _LinearSVC(C=1.0, max_iter=2000), X_approx, y)
+    predictions = clf.predict(X_test_approx)
+    acc = plot_accuracy("SVM_v2", predictions, y_test, show, save)
+    if return_predictions:
+        return acc, predictions
+    return acc
+
+
+def sklearn_SVM_v3(train_set, test_set, show=False, save=False, return_predictions=False):
+    """Nystroem RBF, n_components=3000, gamma=1/(n_features*var), C=10."""
+    X, y, X_test, y_test = split(train_set, test_set)
+    scaler = StandardScaler()
+    X = scaler.fit_transform(X)
+    X_test = scaler.transform(X_test)
+    gamma = 1.0 / X.shape[1]
+    print("Fitting SVM_v3 Nystroem...", end=" ", flush=True)
+    nystroem = Nystroem(kernel='rbf', gamma=gamma, n_components=3000, random_state=42)
+    X_approx = nystroem.fit_transform(X)
+    X_test_approx = nystroem.transform(X_test)
+    print("done")
+    clf = fit_sklearn("SVM_v3 LinearSVC", _LinearSVC(C=10.0, max_iter=5000), X_approx, y)
+    predictions = clf.predict(X_test_approx)
+    acc = plot_accuracy("SVM_v3", predictions, y_test, show, save)
+    if return_predictions:
+        return acc, predictions
+    return acc
+
+
+def sklearn_SVM_v4(train_set, test_set, show=False, save=False, return_predictions=False):
+    """Nystroem RBF, n_components=5000, gamma=1/n_features, C=50."""
+    X, y, X_test, y_test = split(train_set, test_set)
+    scaler = StandardScaler()
+    X = scaler.fit_transform(X)
+    X_test = scaler.transform(X_test)
+    gamma = 1.0 / X.shape[1]
+    print("Fitting SVM_v4 Nystroem...", end=" ", flush=True)
+    nystroem = Nystroem(kernel='rbf', gamma=gamma, n_components=5000, random_state=42)
+    X_approx = nystroem.fit_transform(X)
+    X_test_approx = nystroem.transform(X_test)
+    print("done")
+    clf = fit_sklearn("SVM_v4 LinearSVC", _LinearSVC(C=50.0, max_iter=5000), X_approx, y)
+    predictions = clf.predict(X_test_approx)
+    acc = plot_accuracy("SVM_v4", predictions, y_test, show, save)
+    if return_predictions:
+        return acc, predictions
+    return acc
+
+
+def sklearn_SVM_v5(train_set, test_set, show=False, save=False, return_predictions=False):
+    """Random Fourier features (RBFSampler, n=15000) + LinearSVC. Much faster than Nystroem at large n_components."""
+    from sklearn.kernel_approximation import RBFSampler
+    X, y, X_test, y_test = split(train_set, test_set)
+    scaler = StandardScaler()
+    X = scaler.fit_transform(X)
+    X_test = scaler.transform(X_test)
+    gamma = 1.0 / X.shape[1]
+    print("Fitting SVM_v5 RBFSampler...", end=" ", flush=True)
+    rff = RBFSampler(gamma=gamma, n_components=15000, random_state=42)
+    X_rff = rff.fit_transform(X)
+    X_test_rff = rff.transform(X_test)
+    print("done")
+    clf = fit_sklearn("SVM_v5 LinearSVC", _LinearSVC(C=10.0, max_iter=5000), X_rff, y)
+    predictions = clf.predict(X_test_rff)
+    acc = plot_accuracy("SVM_v5", predictions, y_test, show, save)
+    if return_predictions:
+        return acc, predictions
+    return acc

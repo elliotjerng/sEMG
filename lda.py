@@ -1,7 +1,8 @@
 import numpy as np
-from sklearn.discriminant_analysis import LinearDiscriminantAnalysis
+from sklearn.discriminant_analysis import LinearDiscriminantAnalysis, QuadraticDiscriminantAnalysis
+from sklearn.preprocessing import StandardScaler
 from collections import Counter
-from helper_fn import split, plot_accuracy
+from helper_fn import split, plot_accuracy, fit_sklearn
 import matplotlib.pyplot as plt
 
 def dim_reduction(train_set, test_set, show = True, save = False, subset = None):
@@ -148,6 +149,60 @@ def sklearn_LDA(train_set, test_set, show=True, save=False, return_predictions=F
     plt.close()
 
     acc = plot_accuracy("sklearn LDA.png", predictions, y_test, show, save)
+    if return_predictions:
+        return acc, predictions
+    return acc
+
+
+def sklearn_LDA_v2(train_set, test_set, show=False, save=False, return_predictions=False):
+    """LDA with all discriminant components (51 vs the original 1)."""
+    X, y, X_test, y_test = split(train_set, test_set)
+    lda = fit_sklearn("LDA_v2", LinearDiscriminantAnalysis(solver='svd'), X, y)
+    predictions = lda.predict(X_test)
+    acc = plot_accuracy("LDA_v2", predictions, y_test, show, save)
+    if return_predictions:
+        return acc, predictions
+    return acc
+
+
+def sklearn_QDA(train_set, test_set, show=False, save=False, return_predictions=False):
+    """QDA: per-class covariance matrices, much more expressive than LDA."""
+    X, y, X_test, y_test = split(train_set, test_set)
+    scaler = StandardScaler()
+    X      = scaler.fit_transform(X)
+    X_test = scaler.transform(X_test)
+    qda = fit_sklearn("QDA", QuadraticDiscriminantAnalysis(reg_param=0.01), X, y)
+    predictions = qda.predict(X_test)
+    acc = plot_accuracy("QDA", predictions, y_test, show, save)
+    if return_predictions:
+        return acc, predictions
+    return acc
+
+
+def sklearn_LDA_lw(train_set, test_set, show=False, save=False, return_predictions=False):
+    """LDA with Ledoit-Wolf automatic shrinkage — better regularized than SVD for finite-sample regimes."""
+    X, y, X_test, y_test = split(train_set, test_set)
+    lda = fit_sklearn("LDA_lw", LinearDiscriminantAnalysis(solver='lsqr', shrinkage='auto'), X, y)
+    predictions = lda.predict(X_test)
+    acc = plot_accuracy("LDA_lw", predictions, y_test, show, save)
+    if return_predictions:
+        return acc, predictions
+    return acc
+
+
+def sklearn_PCA_QDA(train_set, test_set, n_components=51, show=False, save=False, return_predictions=False):
+    """PCA whitening → QDA. Reduces 180-dim to well-conditioned n_components before fitting class covariances."""
+    from sklearn.decomposition import PCA
+    X, y, X_test, y_test = split(train_set, test_set)
+    scaler = StandardScaler()
+    X      = scaler.fit_transform(X)
+    X_test = scaler.transform(X_test)
+    pca = PCA(n_components=n_components, whiten=True)
+    X      = pca.fit_transform(X)
+    X_test = pca.transform(X_test)
+    qda = fit_sklearn(f"PCA{n_components}_QDA", QuadraticDiscriminantAnalysis(reg_param=1e-4), X, y)
+    predictions = qda.predict(X_test)
+    acc = plot_accuracy(f"PCA{n_components}_QDA", predictions, y_test, show, save)
     if return_predictions:
         return acc, predictions
     return acc

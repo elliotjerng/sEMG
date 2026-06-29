@@ -12,7 +12,7 @@ def label_to_exercise(labels):
     ex[(labels >= 30) & (labels <= 52)] = 3
     return ex
 
-def run_hierarchical(train_set, test_set, show=True, save=False, oracle=False, stage1_clf=None, stage2_fn=None):
+def run_hierarchical(train_set, test_set, show=True, save=False, oracle=False, stage1_clf=None, stage2_fn=None, return_predictions=False):
     X, y, X_test, y_test = split(train_set, test_set)
 
     y_ex = label_to_exercise(y.astype(int))
@@ -82,4 +82,14 @@ def run_hierarchical(train_set, test_set, show=True, save=False, oracle=False, s
             _, within_pred = stage2_fn(ex_train, ex_test, show=False, save=False, return_predictions=True)
             predictions[test_mask] = within_pred + offset
 
-    return plot_accuracy(name, predictions, y_test, show, save)
+    acc = plot_accuracy(name, predictions, y_test, show, save)
+    if return_predictions:
+        return acc, predictions
+    return acc
+
+
+def run_hierarchical_v2(train_set, test_set, show=False, save=False, return_predictions=False):
+    """Hierarchical with deep MLP (v2) as Stage 2 classifier."""
+    from mlp import run_MLP_v2
+    return run_hierarchical(train_set, test_set, show=show, save=save,
+                            stage2_fn=run_MLP_v2, return_predictions=return_predictions)
